@@ -3,20 +3,42 @@
 namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
-use App\Models\SubmitArticle;
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Log;
-use Tymon\JWTAuth\Facades\JWTAuth;
-use Tymon\JWTAuth\Exceptions\JWTException;
-use Tymon\JWTAuth\Exceptions\TokenExpiredException;
-use Tymon\JWTAuth\Exceptions\TokenBlacklistedException;
-use Tymon\JWTAuth\Exceptions\TokenInvalidException;
-use Illuminate\Support\Facades\Hash;
 use App\Models\User;
 use App\Services\ArticleService;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Tymon\JWTAuth\Exceptions\JWTException;
+use Tymon\JWTAuth\Exceptions\TokenBlacklistedException;
+use Tymon\JWTAuth\Exceptions\TokenExpiredException;
+use Tymon\JWTAuth\Exceptions\TokenInvalidException;
+use Tymon\JWTAuth\Facades\JWTAuth;
 
 class AuthController extends Controller
 {
+    private const COOKIE = 'jwt_token';
+
+    /** Build the JWT cookie (Secure only when the request is really https). */
+    private function jwtCookie(Request $request, string $token)
+    {
+        return cookie(
+            self::COOKIE,
+            $token,
+            (int) config('jwt.ttl', 60),  // minutes
+            '/',                          // path "/" so /admin/* receives it
+            null,
+            $request->isSecure(),         // false on http, otherwise browser drops it
+            true,                         // httpOnly
+            false,
+            'Lax'
+        );
+    }
+
+    private function forgetCookie()
+    {
+        return cookie()->forget(self::COOKIE, '/');
+    }
+
     public function login(Request $request, ArticleService $articleService)
     {
         $credentials = $request->validate([
@@ -25,8 +47,7 @@ class AuthController extends Controller
         ]);
 
         try {
-
-            if (!$token = JWTAuth::attempt($credentials)) {
+            if (! $token = JWTAuth::attempt($credentials)) {
                 Log::warning('Login failed: invalid credentials', [
                     'email' => $credentials['email'],
                     'ip'    => $request->ip(),
@@ -36,6 +57,7 @@ class AuthController extends Controller
                     ->withInput()
                     ->withErrors(['email' => 'Invalid email or password.']);
             }
+
             $user = JWTAuth::user();
             $articleService->linkSubmissionsAndAssignAuthorRole($user);
 
@@ -44,21 +66,13 @@ class AuthController extends Controller
                 'ip'    => $request->ip(),
             ]);
 
-            // intended() returns user to the page they tried to visit before login
+            // Drop any stale "intended" URL (e.g. /admin/login) so we always land on the dashboard.
+            $request->session()->forget('url.intended');
+
             return redirect()
-                ->intended(route('admin.dashboard'))
+                ->route('admin.dashboard')
                 ->with('success', 'Login successful.')
-                ->cookie(
-                    'jwt_token',
-                    $token,
-                    60,
-                    '/',
-                    null,
-                    app()->isProduction(),
-                    true,
-                    false,
-                    'Lax'
-                );
+                ->withCookie($this->jwtCookie($request, $token));
         } catch (JWTException $e) {
             Log::error('Login: could not create token - ' . $e->getMessage(), [
                 'email' => $credentials['email'] ?? null,
@@ -69,7 +83,6 @@ class AuthController extends Controller
                 ->withErrors(['email' => 'Could not create token. Please try again.']);
         }
     }
-
 
     public function register(Request $request, ArticleService $articleService)
     {
@@ -93,23 +106,14 @@ class AuthController extends Controller
                 'ip'    => $request->ip(),
             ]);
 
-            // Auto-login after registration and issue JWT cookie
             $token = JWTAuth::fromUser($user);
+
+            $request->session()->forget('url.intended');
 
             return redirect()
                 ->route('admin.dashboard')
                 ->with('success', 'Account created successfully. Welcome!')
-                ->cookie(
-                    'jwt_token',
-                    $token,
-                    60,
-                    '/',
-                    null,
-                    app()->isProduction(),
-                    true,
-                    false,
-                    'Lax'
-                );
+                ->withCookie($this->jwtCookie($request, $token));
         } catch (\Exception $e) {
             Log::error('Registration failed: ' . $e->getMessage(), [
                 'email' => $data['email'] ?? null,
@@ -124,16 +128,16 @@ class AuthController extends Controller
     public function logout(Request $request)
     {
         try {
-            $token = $request->cookie('jwt_token');
+            $token = $request->cookie(self::COOKIE);
 
-            if (!$token) {
+            if (! $token) {
                 Log::warning('Logout attempted with no token cookie present', [
                     'ip' => $request->ip(),
                 ]);
 
                 return response()
                     ->json(['status' => false, 'message' => 'Token not found.'], 401)
-                    ->cookie('jwt_token', '', -1, '/', null, app()->isProduction(), true, false, 'Lax');
+                    ->withCookie($this->forgetCookie());
             }
 
             JWTAuth::setToken($token)->invalidate();
@@ -142,25 +146,19 @@ class AuthController extends Controller
 
             return response()
                 ->json(['status' => true, 'message' => 'Logged out successfully.'])
-                ->cookie('jwt_token', '', -1, '/', null, app()->isProduction(), true, false, 'Lax');
-        } catch (TokenExpiredException $e) {
-            Log::info('Logout: token already expired', ['ip' => $request->ip()]);
+                ->withCookie($this->forgetCookie());
+        } catch (TokenExpiredException | TokenBlacklistedException $e) {
+            Log::info('Logout: token already expired/blacklisted', ['ip' => $request->ip()]);
 
             return response()
                 ->json(['status' => true, 'message' => 'Logged out successfully.'])
-                ->cookie('jwt_token', '', -1, '/', null, app()->isProduction(), true, false, 'Lax');
-        } catch (TokenBlacklistedException $e) {
-            Log::info('Logout: token already blacklisted', ['ip' => $request->ip()]);
-
-            return response()
-                ->json(['status' => true, 'message' => 'Logged out successfully.'])
-                ->cookie('jwt_token', '', -1, '/', null, app()->isProduction(), true, false, 'Lax');
+                ->withCookie($this->forgetCookie());
         } catch (TokenInvalidException $e) {
             Log::warning('Logout: invalid token - ' . $e->getMessage(), ['ip' => $request->ip()]);
 
             return response()
                 ->json(['status' => false, 'message' => 'Invalid token.'], 401)
-                ->cookie('jwt_token', '', -1, '/', null, app()->isProduction(), true, false, 'Lax');
+                ->withCookie($this->forgetCookie());
         } catch (\Exception $e) {
             Log::error('Logout failed: ' . $e->getMessage(), ['ip' => $request->ip()]);
 
