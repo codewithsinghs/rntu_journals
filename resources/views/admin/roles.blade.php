@@ -31,7 +31,7 @@
                         </thead>
                         <tbody id="rolesTableBody">
                             <tr>
-                                <td colspan="6" class="text-center text-muted py-4">Loading…</td>
+                                <td colspan="5" class="text-center text-muted py-4">Loading…</td>
                             </tr>
                         </tbody>
                     </table>
@@ -158,6 +158,35 @@
         </div>
     </div>
 
+    <!-- PERMISSIONS MODAL (shows all permissions of one role) -->
+    <div class="modal fade" id="permissionsModal" tabindex="-1" aria-hidden="true"
+        aria-labelledby="permissionsModalLabel">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content">
+
+                <div class="modal-header">
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+
+                <div class="modal-body">
+                    <div class="perm-modal-head">
+                        <div class="perm-modal-title" id="permissionsModalLabel">
+                            Permissions — <span id="permModalRoleName"></span>
+                        </div>
+                        <span class="perm-modal-count"><span id="permModalCount">0</span> total</span>
+                    </div>
+
+                    <div id="permModalList" class="perm-modal-list"></div>
+
+                    <div class="bottom-btn">
+                        <button type="button" class="red" data-bs-dismiss="modal" aria-label="Close">Close</button>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </div>
+
     <!-- DELETE MODAL -->
     <div class="modal fade" id="deleteRoleModal" tabindex="-1">
         <div class="modal-dialog modal-dialog-centered">
@@ -209,5 +238,5 @@
 @endsection
 
 @section('scripts')
-   <script src="{{ asset('assets/js/admin/roles.js') }}"></script>
+    <script src="{{ asset('assets/js/admin/roles.js') }}"></script>
 @endsection

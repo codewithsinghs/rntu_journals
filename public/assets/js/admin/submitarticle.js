@@ -19,6 +19,7 @@ document.addEventListener("DOMContentLoaded", function () {
     let currentRejectId = null;
     let currentWaiverId = null;
     let searchTimer = null;
+    let reviewersById = {}; // reviewers loaded in the Forward modal
 
     let canViewReviewDates = false;
 
@@ -688,9 +689,36 @@ document.addEventListener("DOMContentLoaded", function () {
         });
 
     /* ── Forward to Reviewer ────────────────────────────────────── */
+
+    // Shows the selected reviewer's department + areas of research expertise
+    function renderReviewerInfo() {
+        const box = document.getElementById("saForwardReviewerInfo");
+        const reviewer =
+            reviewersById[document.getElementById("saForwardReviewer").value];
+
+        if (!reviewer) {
+            box.classList.add("d-none");
+            box.innerHTML = "";
+            return;
+        }
+
+        box.innerHTML = `
+            <div><strong>Department:</strong> ${esc(reviewer.department) || "—"}</div>
+            <div><strong>Areas of Research Expertise:</strong> ${esc(reviewer.areas_of_research_expertise) || "—"}</div>`;
+        box.classList.remove("d-none");
+    }
+
+    document
+        .getElementById("saForwardReviewer")
+        .addEventListener("change", renderReviewerInfo);
+
     async function openForward(id) {
         currentForwardId = id;
+        reviewersById = {};
         document.getElementById("saForwardRemarks").value = "";
+        document
+            .getElementById("saForwardReviewerInfo")
+            .classList.add("d-none");
         const select = document.getElementById("saForwardReviewer");
         select.innerHTML = '<option value="">Loading…</option>';
         saForwardModal.show();
@@ -705,14 +733,19 @@ document.addEventListener("DOMContentLoaded", function () {
                 (u) => String(u.id) !== String(currentUserId),
             );
 
+            list.forEach((u) => (reviewersById[String(u.id)] = u));
+
             select.innerHTML = list.length
                 ? list
                       .map(
                           (u) =>
-                              `<option value="${esc(u.id)}">${esc(u.name)} (${esc(u.email)})</option>`,
+                              `<option value="${esc(u.id)}">${esc(u.name)} (${esc(u.email)})${u.department ? " — " + esc(u.department) : ""}</option>`,
                       )
                       .join("")
                 : '<option value="">No reviewers found</option>';
+
+            // show details for the pre-selected first reviewer
+            renderReviewerInfo();
         } catch (e) {
             select.innerHTML =
                 '<option value="">Failed to load reviewers</option>';

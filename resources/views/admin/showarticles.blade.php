@@ -174,4 +174,4 @@
     {{-- payment.js must load BEFORE showarticles.js so ArticlePayment exists --}}
     <script src="{{ asset('assets/js/admin/payment.js') }}"></script>
     <script src="{{ asset('assets/js/admin/showarticles.js') }}"></script>
-@endsection
+@endsection                 

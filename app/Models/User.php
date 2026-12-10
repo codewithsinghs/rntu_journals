@@ -9,10 +9,6 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Spatie\Permission\Traits\HasRoles;
 use Tymon\JWTAuth\Contracts\JWTSubject;
 
-/**
- * @mixin \Spatie\Permission\Traits\HasRoles
- * @mixin \Spatie\Permission\Traits\HasPermissions
- */
 class User extends Authenticatable implements JWTSubject
 {
     use HasFactory, Notifiable, HasRoles;
@@ -21,6 +17,8 @@ class User extends Authenticatable implements JWTSubject
         'name',
         'email',
         'password',
+        'department',
+        'areas_of_research_expertise',
     ];
 
     protected $hidden = [
@@ -46,7 +44,7 @@ class User extends Authenticatable implements JWTSubject
         return [];
     }
 
-    // ─── Relationships ───────────────────────────────────────────────
+    // Relationships
 
     public function submitArticles(): HasMany
     {

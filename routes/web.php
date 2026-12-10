@@ -26,13 +26,16 @@ Route::get('/contact', [ContactController::class, 'index'])->name('contacts');
 Route::get('/submit-article', [SubmitArticleController::class, 'index'])->name('submitarticles');
 Route::get('/menus/{location}', [FrontendMenuController::class, 'byLocation'])->name('menus.byLocation');
 Route::get('/peer-review-process', [PrpController::class, 'index'])->name('prp');
-// Route::get('/article/{uuid}/download-manuscript', [ArticleController::class, 'downloadManuscript'])->name('article.download-manuscript');
-Route::get('/admin/dashboard/reports', [DashboardController::class, 'reports'])
-    ->name('admin.dashboard.reports');
 
-Route::post('/password/send-otp', [ForgotPasswordOtpController::class, 'sendOtp'])->name('password.send-otp');
-Route::post('/password/reset-otp', [ForgotPasswordOtpController::class, 'resetWithOtp'])->name('password.reset-otp');
-Route::post('/password/verify-otp', [ForgotPasswordOtpController::class, 'verifyOtp'])->name('password.verify-otp');
+Route::post('/password/send-otp', [ForgotPasswordOtpController::class, 'sendOtp'])
+    ->middleware('throttle:5,1')
+    ->name('password.send-otp');
+Route::post('/password/reset-otp', [ForgotPasswordOtpController::class, 'resetWithOtp'])
+    ->middleware('throttle:5,1')
+    ->name('password.reset-otp');
+Route::post('/password/verify-otp', [ForgotPasswordOtpController::class, 'verifyOtp'])
+    ->middleware('throttle:5,1')
+    ->name('password.verify-otp');
 
 // ── Auth Routes ───────────────────────────────────────────────────
 Route::get('/login', function () {
@@ -43,8 +46,12 @@ Route::get('/register', function () {
     return view('auth.register');
 })->name('register');
 
-Route::post('/register', [AuthController::class, 'register'])->name('register.submit');
-Route::post('/login', [AuthController::class, 'login'])->name('login.submit');
+Route::post('/register', [AuthController::class, 'register'])
+    ->middleware('throttle:10,1')
+    ->name('register.submit');
+Route::post('/login', [AuthController::class, 'login'])
+    ->middleware('throttle:10,1')
+    ->name('login.submit');
 
 
 Route::get('/{journal}/archives', [ArchiveController::class, 'show'])->name('archives');
@@ -56,13 +63,18 @@ Route::get('/{journal}/articles/{uuid}', [ArticleController::class, 'show'])->na
 Route::get('/api/public/{journal}/articles/{uuid}', [ArticleController::class, 'data'])->name('article.data');
 Route::get('/articles/{uuid}/download', [ArticleController::class, 'downloadManuscript'])->name('article.download-manuscript');
 
-//Pages module for frontend
+// Pages module for frontend
 Route::get('/{slug}', [RootResolverController::class, 'resolve'])->name('journal-details');
 
 // ── Protected Admin Routes ────────────────────────────────────────
 Route::middleware('jwt.web')->prefix('admin')->name('admin.')->group(function () {
 
     Route::get('/dashboard', fn() => view('admin.dashboard'))->name('dashboard');
+
+    // Moved here from the public section: it was reachable without login.
+    // Add ->middleware('permission:view reports') if you have such a permission.
+    Route::get('/dashboard/reports', [DashboardController::class, 'reports'])
+        ->name('dashboard.reports');
 
     Route::get('/dashboard/monthly-submissions/export', [DashboardController::class, 'exportMonthlySubmissions'])
         ->name('dashboard.monthly-submissions.export');
@@ -139,4 +151,9 @@ Route::middleware('jwt.web')->prefix('admin')->name('admin.')->group(function ()
     });
 
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
+
+    // ── Fallback for unknown /admin/... URLs ──────────────────────
+    // guests are redirected to /login instead of seeing a "Guest" 404;
+    // logged-in users still get a normal 404.
+    Route::get('/{any}', fn() => abort(404))->where('any', '.*');
 });

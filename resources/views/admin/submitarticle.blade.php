@@ -88,6 +88,10 @@
                         <select class="form-select" id="saForwardReviewer">
                             <option value="">Loading…</option>
                         </select>
+
+                        <!-- Selected reviewer details -->
+                        <div id="saForwardReviewerInfo" class="mt-2 p-2 border rounded bg-light d-none"
+                            style="font-size:13px;"></div>
                     </div>
 
                     <!-- Remarks (optional) -->

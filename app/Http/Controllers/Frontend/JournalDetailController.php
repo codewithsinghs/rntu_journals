@@ -79,27 +79,28 @@ class JournalDetailController extends Controller
             }
 
 
-            $articles = DB::table('submit_articles as sa')
-                ->join('article_reviews as ar', 'ar.submit_article_id', '=', 'sa.id')
-                ->where('sa.journal_id', $journal->id)
-                ->where('sa.is_hidden', false)
-                ->whereNull('sa.deleted_at')
-                ->where('ar.editor_status', 'approved')
-                ->whereYear('ar.created_at', now()->year)
-                ->orderByDesc('ar.created_at')
-                ->select(
-                    'sa.id',
-                    'sa.uuid',
-                    'sa.manuscript_title',
-                    'sa.full_name',
-                    'sa.signed_manuscript_pdf',
-                    DB::raw("(
-                        SELECT GROUP_CONCAT(aca.name ORDER BY aca.order SEPARATOR ', ')
-                        FROM article_co_authors aca
-                        WHERE aca.submit_article_id = sa.id
-                    ) as co_authors")
-                )
-                ->paginate(9);
+        
+$articles = DB::table('submit_articles as sa')
+    ->join('article_reviews as ar', 'ar.submit_article_id', '=', 'sa.id')
+    ->where('sa.journal_id', $journal->id)
+    ->where('ar.is_published', true)
+    ->where('sa.is_hidden', false)
+    ->whereNull('sa.deleted_at')
+    ->orderByRaw('COALESCE(ar.published_at, ar.updated_at) DESC')
+    ->select(
+        'sa.id',
+        'sa.uuid',
+        'sa.manuscript_title',
+        'sa.full_name',
+        'sa.signed_manuscript_pdf',
+        DB::raw('COALESCE(ar.published_at, ar.updated_at) as created_at'),
+        DB::raw("(
+            SELECT GROUP_CONCAT(aca.name ORDER BY aca.order SEPARATOR ', ')
+            FROM article_co_authors aca
+            WHERE aca.submit_article_id = sa.id
+        ) as co_authors")
+    )
+    ->paginate(9);
 
             $journal->cover_image_url = $journal->cover_image
                     ? asset('images/' . $journal->cover_image)

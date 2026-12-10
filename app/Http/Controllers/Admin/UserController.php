@@ -20,31 +20,59 @@ class UserController extends Controller
     }
 
     // ─── Helper: role names a given set of role-names is NOT allowed to assign ──
-private function restrictedRoleNamesFor(array $userRoleNames): array
-{
-    $restrictions = [
-        'super-admin' => [],                        
-        'admin'       => ['super-admin'],             
-        'editor'      => ['admin', 'super-admin'],
-        'reviewer'    => ['admin', 'super-admin'],
-        'author'      => ['admin', 'super-admin'],
-    ];
+    private function restrictedRoleNamesFor(array $userRoleNames): array
+    {
+        $restrictions = [
+            'super-admin' => [],
+            'admin'       => ['super-admin'],
+            'editor'      => ['admin', 'super-admin'],
+            'reviewer'    => ['admin', 'super-admin'],
+            'author'      => ['admin', 'super-admin'],
+        ];
 
-    if (empty($userRoleNames)) {
-        return [];
+        if (empty($userRoleNames)) {
+            return [];
+        }
+
+        $forbiddenSets = array_map(function ($roleName) use ($restrictions) {
+            $roleName = strtolower($roleName);
+            return $restrictions[$roleName] ?? [];
+        }, $userRoleNames);
+
+        $intersection = array_reduce($forbiddenSets, function ($carry, $set) {
+            return $carry === null ? $set : array_intersect($carry, $set);
+        }, null);
+
+        return array_values($intersection ?? []);
     }
 
-    $forbiddenSets = array_map(function ($roleName) use ($restrictions) {
-        $roleName = strtolower($roleName);
-        return $restrictions[$roleName] ?? [];
-    }, $userRoleNames);
+    // ─── Helper: department & expertise are mandatory only for "reviewer" ──
+    private function reviewerFieldErrors(array $roleIds, ?string $department, ?string $areas): array
+    {
+        if (empty($roleIds)) {
+            return [];
+        }
 
-    $intersection = array_reduce($forbiddenSets, function ($carry, $set) {
-        return $carry === null ? $set : array_intersect($carry, $set);
-    }, null);
+        $isReviewer = Role::whereIn('id', $roleIds)
+            ->pluck('name')
+            ->map(fn($n) => strtolower($n))
+            ->contains('reviewer');
 
-    return array_values($intersection ?? []);
-}
+        if (!$isReviewer) {
+            return [];
+        }
+
+        $errors = [];
+        if (blank($department)) {
+            $errors['department'] = ['Department is required for the Reviewer role.'];
+        }
+        if (blank($areas)) {
+            $errors['areas_of_research_expertise'] = ['Areas of research expertise is required for the Reviewer role.'];
+        }
+
+        return $errors;
+    }
+
     // ─── Web view only ─────────────────────────────────────────────
     public function index()
     {
@@ -87,7 +115,9 @@ private function restrictedRoleNamesFor(array $userRoleNames): array
             if ($request->filled('search')) {
                 $query->where(function ($q) use ($request) {
                     $q->where('name',    'like', '%' . $request->search . '%')
-                      ->orWhere('email', 'like', '%' . $request->search . '%');
+                      ->orWhere('email', 'like', '%' . $request->search . '%')
+                      ->orWhere('department', 'like', '%' . $request->search . '%')
+                      ->orWhere('areas_of_research_expertise', 'like', '%' . $request->search . '%');
                 });
             }
 
@@ -97,9 +127,11 @@ private function restrictedRoleNamesFor(array $userRoleNames): array
             return response()->json([
                 'status' => true,
                 'data'   => $users->map(fn($u) => [
-                    'id'    => $u->id,
-                    'name'  => $u->name,
-                    'email' => $u->email,
+                    'id'                          => $u->id,
+                    'name'                        => $u->name,
+                    'email'                       => $u->email,
+                    'department'                  => $u->department,
+                    'areas_of_research_expertise' => $u->areas_of_research_expertise,
                     'roles' => $u->roles->map(fn($r) => [
                         'id'          => $r->id,
                         'name'        => $r->name,
@@ -159,12 +191,29 @@ private function restrictedRoleNamesFor(array $userRoleNames): array
     {
         try {
             $validated = $request->validate([
-                'name'                  => 'required|string|max:255',
-                'email'                 => 'required|email|unique:users,email',
-                'password'              => 'required|string|min:8|confirmed',
-                'roles'                 => 'nullable|array',
-                'roles.*'               => 'integer|exists:roles,id',
+                'name'                        => 'required|string|max:255',
+                'email'                       => 'required|email|unique:users,email',
+                'password'                    => 'required|string|min:8|confirmed',
+                'department'                  => 'nullable|string|max:255',
+                'areas_of_research_expertise' => 'nullable|string|max:2000',
+                'roles'                       => 'nullable|array',
+                'roles.*'                     => 'integer|exists:roles,id',
             ]);
+
+            // ─── Reviewer needs department + expertise ──────────────
+            $reviewerErrors = $this->reviewerFieldErrors(
+                $validated['roles'] ?? [],
+                $validated['department'] ?? null,
+                $validated['areas_of_research_expertise'] ?? null
+            );
+
+            if (!empty($reviewerErrors)) {
+                return response()->json([
+                    'status'  => false,
+                    'message' => 'Validation failed.',
+                    'errors'  => $reviewerErrors,
+                ], 422);
+            }
 
             // ─── Enforce role-assignment restrictions ───────────────
             if (!empty($validated['roles'])) {
@@ -188,9 +237,11 @@ private function restrictedRoleNamesFor(array $userRoleNames): array
             }
 
             $user = User::create([
-                'name'     => $validated['name'],
-                'email'    => $validated['email'],
-                'password' => Hash::make($validated['password']),
+                'name'                        => $validated['name'],
+                'email'                       => $validated['email'],
+                'password'                    => Hash::make($validated['password']),
+                'department'                  => $validated['department'] ?? null,
+                'areas_of_research_expertise' => $validated['areas_of_research_expertise'] ?? null,
             ]);
 
             if (!empty($validated['roles'])) {
@@ -212,9 +263,11 @@ private function restrictedRoleNamesFor(array $userRoleNames): array
                 'status'  => true,
                 'message' => 'User "' . $user->name . '" created successfully!',
                 'data'    => [
-                    'id'    => $user->id,
-                    'name'  => $user->name,
-                    'email' => $user->email,
+                    'id'                          => $user->id,
+                    'name'                        => $user->name,
+                    'email'                       => $user->email,
+                    'department'                  => $user->department,
+                    'areas_of_research_expertise' => $user->areas_of_research_expertise,
                 ],
             ], 201);
 
@@ -249,9 +302,30 @@ private function restrictedRoleNamesFor(array $userRoleNames): array
             }
 
             $validated = $request->validate([
-                'roles'   => 'nullable|array',
-                'roles.*' => 'integer|exists:roles,id',
+                'department'                  => 'nullable|string|max:255',
+                'areas_of_research_expertise' => 'nullable|string|max:2000',
+                'roles'                       => 'nullable|array',
+                'roles.*'                     => 'integer|exists:roles,id',
             ]);
+
+            // Fall back to the values already stored if the form didn't send them
+            $department = $request->has('department')
+                ? $validated['department']
+                : $user->department;
+            $areas = $request->has('areas_of_research_expertise')
+                ? $validated['areas_of_research_expertise']
+                : $user->areas_of_research_expertise;
+
+            // ─── Reviewer needs department + expertise ──────────────
+            $reviewerErrors = $this->reviewerFieldErrors($validated['roles'] ?? [], $department, $areas);
+
+            if (!empty($reviewerErrors)) {
+                return response()->json([
+                    'status'  => false,
+                    'message' => 'Validation failed.',
+                    'errors'  => $reviewerErrors,
+                ], 422);
+            }
 
             // ─── Enforce role-assignment restrictions ───────────────
             if (!empty($validated['roles'])) {
@@ -278,6 +352,11 @@ private function restrictedRoleNamesFor(array $userRoleNames): array
                              ->toArray();
 
             $user->syncRoles($roleNames);
+
+            $user->update([
+                'department'                  => $department,
+                'areas_of_research_expertise' => $areas,
+            ]);
 
             // Wipe direct permissions — roles are the single source of truth
             $user->syncPermissions([]);

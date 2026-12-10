@@ -796,3 +796,86 @@ body {
     }
 
 }
+
+
+
+/*permission*/
+/* Permissions cell: one badge + "+N" button on a single line */
+/* ===== Users page: single permission + "+N" button + permissions modal ===== */
+/* Paste at the END of the stylesheet your admin layout loads last
+   (style.css or mainstyle.css). No other CSS changes are needed. */
+
+/* Permissions cell: one badge + "+N" button on a single line */
+.status-table td.perm-cell {
+    white-space: nowrap;
+}
+
+.perm-list {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: nowrap;
+}
+
+/* the global "* { white-space: normal }" rule would otherwise let the badge text wrap */
+.perm-list .green-btn,
+.perm-modal-list .green-btn {
+    white-space: nowrap;
+}
+
+/* "+N" button (global "button" rule makes buttons transparent, so style it explicitly) */
+.perm-more-btn {
+    background-color: var(--primary-clr, #002B5B);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1;
+    padding: 6px 9px;
+    border: none;
+    border-radius: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 0.15s ease;
+}
+
+.perm-more-btn:hover {
+    background-color: var(--sky-blue, #129BBC);
+}
+
+/* ===== All-permissions modal ===== */
+#permissionsModal .modal-header {
+    border-bottom: none;
+    padding-bottom: 0;
+}
+
+/* static header (does NOT use .pop-title, which is absolutely positioned) */
+.perm-modal-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 16px;
+    padding-right: 30px;       /* keeps clear of the close button */
+}
+
+.perm-modal-title {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--primary-clr, #002B5B);
+}
+
+.perm-modal-count {
+    background: #eef2f7;
+    color: var(--primary-clr, #002B5B);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 12px;
+    white-space: nowrap;
+}
+
+.perm-modal-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0 0 20px;
+}

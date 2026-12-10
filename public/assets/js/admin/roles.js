@@ -6,6 +6,7 @@ let currentSearch = "";
 let currentPerPage = 10;
 let searchTimer = null;
 let allPermissions = [];
+let rolesById = {}; // cache of the roles on the current page (used by edit + permissions modals)
 
 // ── Authenticated fetch ───────────────────────────────────────────
 async function authFetch(url, options = {}) {
@@ -16,6 +17,16 @@ async function authFetch(url, options = {}) {
         ...options.headers,
     };
     return fetch(url, options);
+}
+
+// ── Escape HTML ───────────────────────────────────────────────────
+function escapeHtml(value) {
+    return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
 }
 
 // ── Toast Notification ────────────────────────────────────────────
@@ -106,21 +117,66 @@ function renderPermissionBoxes(containerId, checkedIds = []) {
     box.innerHTML = allPermissions
         .map(
             (p) => `
-                                                <div class="col-md-3 mb-1">
-                                                    <div class="form-check">
-                                                        <input class="form-check-input" type="checkbox"
-                                                            name="permissions[]"
-                                                            value="${p.id}"
-                                                            id="${containerId}_perm_${p.id}"
-                                                            ${checkedIds.includes(p.id) ? "checked" : ""}>
-                                                        <label class="form-check-label" for="${containerId}_perm_${p.id}">
-                                                            ${p.name}
-                                                        </label>
-                                                    </div>
-                                                </div>
-                                            `,
+                <div class="col-md-3 mb-1">
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox"
+                            name="permissions[]"
+                            value="${p.id}"
+                            id="${containerId}_perm_${p.id}"
+                            ${checkedIds.includes(p.id) ? "checked" : ""}>
+                        <label class="form-check-label" for="${containerId}_perm_${p.id}">
+                            ${escapeHtml(p.name)}
+                        </label>
+                    </div>
+                </div>
+            `,
         )
         .join("");
+}
+
+// ── Permissions cell: first permission + "+N" button ──────────────
+function renderPermissionsCell(role) {
+    const perms = role.permissions || [];
+
+    if (!perms.length) {
+        return `<span class="adm-pill-muted">No permissions</span>`;
+    }
+
+    const first = `<span class="green-btn">${escapeHtml(perms[0].name)}</span>`;
+    const more =
+        perms.length > 1
+            ? `<button type="button" class="perm-more-btn"
+                    onclick="openPermissionsModal(${role.id})"
+                    title="Show all ${perms.length} permissions">+${perms.length - 1}</button>`
+            : "";
+
+    return `<div class="perm-list">${first}${more}</div>`;
+}
+
+// ── Permissions modal (all permissions of one role) ───────────────
+function openPermissionsModal(id) {
+    const role = rolesById[id];
+    if (!role) {
+        showToast("Role not found. Please refresh the page.", "danger");
+        return;
+    }
+
+    const perms = role.permissions || [];
+
+    document.getElementById("permModalRoleName").textContent = role.name;
+    document.getElementById("permModalCount").textContent = perms.length;
+    document.getElementById("permModalList").innerHTML = perms.length
+        ? perms
+              .map(
+                  (p) =>
+                      `<span class="green-btn">${escapeHtml(p.name)}</span>`,
+              )
+              .join("")
+        : `<span class="adm-pill-muted">None</span>`;
+
+    bootstrap.Modal.getOrCreateInstance(
+        document.getElementById("permissionsModal"),
+    ).show();
 }
 
 // ── Load Roles ────────────────────────────────────────────────────
@@ -141,6 +197,7 @@ async function loadRoles(page = 1) {
         const json = await res.json();
 
         if (!json.status || !json.data.length) {
+            rolesById = {};
             tbody.innerHTML = `<tr><td colspan="5" class="text-center text-muted py-4">No roles found.</td></tr>`;
             document.getElementById("paginationInfo").textContent =
                 "Showing 0 to 0 of 0 entries";
@@ -152,31 +209,28 @@ async function loadRoles(page = 1) {
         const from = (current_page - 1) * per_page + 1;
         const to = Math.min(current_page * per_page, total);
 
+        rolesById = {};
+        json.data.forEach((r) => (rolesById[r.id] = r));
+
         tbody.innerHTML = json.data
             .map((role, index) => {
-                const permBadges = role.permissions.length
-                    ? role.permissions
-                          .map(
-                              (p) => `<span class="green-btn">${p.name}</span>`,
-                          )
-                          .join("")
-                    : `<span class="adm-pill-muted">No permissions</span>`;
+                const permBadges = renderPermissionsCell(role);
 
                 const isAdmin = role.name === "admin";
                 const deleteBtn = isAdmin
                     ? `<span class="yellow-btn">Protected</span>`
-                    : `<button class="delete-btn" onclick="openDeleteModal(${role.id}, '${role.name.replace(/'/g, "\\'")}')">Delete</button>`;
+                    : `<button class="delete-btn" data-name="${escapeHtml(role.name)}"
+                            onclick="openDeleteModal(${role.id}, this.dataset.name)">Delete</button>`;
 
                 return `
                     <tr>
                         <td>${(currentPage - 1) * currentPerPage + index + 1}</td>
-                        <td><span class="edit-btn">${role.name}</span></td>
-                        <td><span class="adm-pill-muted" style="text-wrap-mode: wrap;">${role.guard_name}</span></td>
-                        <td style="text-wrap-mode: wrap;">${permBadges}</td>
+                        <td><span class="edit-btn">${escapeHtml(role.name)}</span></td>
+                        <td><span class="adm-pill-muted" style="text-wrap-mode: wrap;">${escapeHtml(role.guard_name)}</span></td>
+                        <td class="perm-cell">${permBadges}</td>
                         <td>
                             <div class="d-flex mt-4">
-                                <button class="edit-btn"
-                                    onclick="openEditModal(${role.id}, '${role.name.replace(/'/g, "\\'")}', [${role.permissions.map((p) => p.id).join(",")}])">
+                                <button class="edit-btn" onclick="openEditModal(${role.id})">
                                     Edit
                                 </button>
                                 ${deleteBtn}
@@ -313,12 +367,21 @@ document.getElementById("createRoleBtn").addEventListener("click", async () => {
 });
 
 // ── Edit Modal ────────────────────────────────────────────────────
-async function openEditModal(id, name, permIds) {
+async function openEditModal(id) {
+    const role = rolesById[id];
+    if (!role) {
+        showToast("Role not found. Please refresh the page.", "danger");
+        return;
+    }
+
     await fetchPermissions();
-    document.getElementById("editRoleId").value = id;
-    document.getElementById("editRoleNameInput").value = name;
+    document.getElementById("editRoleId").value = role.id;
+    document.getElementById("editRoleNameInput").value = role.name;
     clearAllErrors("editRoleNameInput");
-    renderPermissionBoxes("editPermissionsBox", permIds);
+    renderPermissionBoxes(
+        "editPermissionsBox",
+        (role.permissions || []).map((p) => p.id),
+    );
     new bootstrap.Modal(document.getElementById("editRoleModal")).show();
 }
 

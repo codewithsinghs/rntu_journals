@@ -8,10 +8,11 @@ let currentPerPage = 10;
 let searchTimer = null;
 let allRoles = [];
 let currentUserRoles = [];
+let usersById = {}; // cache of the users on the current page (used by the edit + permissions modals)
 
 const ROLE_ASSIGN_RESTRICTIONS = {
-    "super-admin": [],                          
-    admin: ["super-admin"],                      
+    "super-admin": [],
+    admin: ["super-admin"],
     editor: ["admin", "super-admin"],
     reviewer: ["admin", "super-admin"],
     author: ["admin", "super-admin"],
@@ -44,6 +45,15 @@ async function authFetch(url, options = {}) {
         ...options.headers,
     };
     return fetch(url, options);
+}
+
+function escapeHtml(value) {
+    return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
 }
 
 function showToast(message, type = "success") {
@@ -109,6 +119,40 @@ function getChecked(containerId) {
     ].map((cb) => parseInt(cb.value));
 }
 
+// ─── Reviewer rule: department + expertise are mandatory ───────────
+function isReviewerSelected(containerId) {
+    return [
+        ...document.querySelectorAll(
+            `#${containerId} input[type=checkbox]:checked`,
+        ),
+    ].some((cb) => (cb.dataset.name || "").toLowerCase() === "reviewer");
+}
+
+function toggleReviewerRequired(containerId, modalId) {
+    const show = isReviewerSelected(containerId);
+    document
+        .querySelectorAll(`#${modalId} .reviewer-required`)
+        .forEach((el) => el.classList.toggle("d-none", !show));
+}
+
+function validateReviewerFields(containerId, deptId, areasId) {
+    if (!isReviewerSelected(containerId)) return true;
+
+    let valid = true;
+    if (!document.getElementById(deptId).value.trim()) {
+        setFieldError(deptId, "Department is required for the Reviewer role.");
+        valid = false;
+    }
+    if (!document.getElementById(areasId).value.trim()) {
+        setFieldError(
+            areasId,
+            "Areas of research expertise is required for the Reviewer role.",
+        );
+        valid = false;
+    }
+    return valid;
+}
+
 async function fetchMeta() {
     const tasks = [];
 
@@ -146,9 +190,12 @@ async function fetchMeta() {
 function renderRoleCheckboxes(containerId, checkedIds = []) {
     const box = document.getElementById(containerId);
     const roles = getVisibleRoles();
+    const modalId =
+        containerId === "createRolesBox" ? "createUserModal" : "editUserModal";
 
     if (!roles.length) {
         box.innerHTML = `<div class="col-12 text-muted text-center py-2">No roles available.</div>`;
+        toggleReviewerRequired(containerId, modalId);
         return;
     }
     box.innerHTML = roles
@@ -159,18 +206,25 @@ function renderRoleCheckboxes(containerId, checkedIds = []) {
                         <input class="form-check-input role-checkbox" type="checkbox"
                             value="${role.id}" id="${containerId}_${role.id}"
                             data-container="${containerId}"
+                            data-name="${escapeHtml(role.name)}"
                             ${checkedIds.includes(role.id) ? "checked" : ""}>
-                        <label class="form-check-label" for="${containerId}_${role.id}">${role.name}</label>
+                        <label class="form-check-label" for="${containerId}_${role.id}">${escapeHtml(role.name)}</label>
                     </div>
                 </div>
             `,
         )
         .join("");
 
-    if (containerId === "editRolesBox") {
-        box.querySelectorAll(".role-checkbox").forEach((cb) => {
-            cb.addEventListener("change", updatePermissionsPreview);
+    box.querySelectorAll(".role-checkbox").forEach((cb) => {
+        cb.addEventListener("change", () => {
+            toggleReviewerRequired(containerId, modalId);
+            if (containerId === "editRolesBox") updatePermissionsPreview();
         });
+    });
+
+    toggleReviewerRequired(containerId, modalId);
+
+    if (containerId === "editRolesBox") {
         updatePermissionsPreview();
     }
 }
@@ -196,8 +250,59 @@ function updatePermissionsPreview() {
 
     wrap.style.display = "block";
     preview.innerHTML = perms
-        .map((name) => `<span class="green-btn">${name}</span>`)
+        .map((name) => `<span class="green-btn">${escapeHtml(name)}</span>`)
         .join("");
+}
+
+// ─── Permissions helpers ───────────────────────────────────────────
+// Unique permission names a user inherits from all of their roles
+function getUserPermissions(user) {
+    const permsMap = {};
+    (user.roles || []).forEach((r) =>
+        (r.permissions || []).forEach((p) => (permsMap[p.id] = p.name)),
+    );
+    return Object.values(permsMap);
+}
+
+// Table cell: first permission + a "+N" button that opens the modal
+function renderPermissionsCell(user) {
+    const perms = getUserPermissions(user);
+
+    if (!perms.length) {
+        return `<span class="adm-pill-muted">None</span>`;
+    }
+
+    const first = `<span class="green-btn">${escapeHtml(perms[0])}</span>`;
+    const more =
+        perms.length > 1
+            ? `<button type="button" class="perm-more-btn"
+                    onclick="openPermissionsModal(${user.id})"
+                    title="Show all ${perms.length} permissions">+${perms.length - 1}</button>`
+            : "";
+
+    return `<div class="perm-list">${first}${more}</div>`;
+}
+
+function openPermissionsModal(id) {
+    const user = usersById[id];
+    if (!user) {
+        showToast("User not found. Please refresh the page.", "danger");
+        return;
+    }
+
+    const perms = getUserPermissions(user);
+
+    document.getElementById("permModalUserName").textContent = user.name;
+    document.getElementById("permModalCount").textContent = perms.length;
+    document.getElementById("permModalList").innerHTML = perms.length
+        ? perms
+              .map((n) => `<span class="green-btn">${escapeHtml(n)}</span>`)
+              .join("")
+        : `<span class="adm-pill-muted">None</span>`;
+
+    bootstrap.Modal.getOrCreateInstance(
+        document.getElementById("permissionsModal"),
+    ).show();
 }
 
 async function loadUsers(page = 1) {
@@ -210,14 +315,15 @@ async function loadUsers(page = 1) {
     if (currentSearch.trim()) params.append("search", currentSearch.trim());
 
     const tbody = document.getElementById("usersTableBody");
-    tbody.innerHTML = `<tr><td colspan="6" class="text-center text-muted py-4">Loading…</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="8" class="text-center text-muted py-4">Loading…</td></tr>`;
 
     try {
         const res = await authFetch(`${API_BASE}?${params}`);
         const json = await res.json();
 
         if (!json.status || !json.data.length) {
-            tbody.innerHTML = `<tr><td colspan="6" class="text-center text-muted py-4">No users found.</td></tr>`;
+            usersById = {};
+            tbody.innerHTML = `<tr><td colspan="8" class="text-center text-muted py-4">No users found.</td></tr>`;
             document.getElementById("paginationInfo").textContent =
                 "Showing 0 to 0 of 0 entries";
             document.getElementById("paginationLinks").innerHTML = "";
@@ -228,39 +334,43 @@ async function loadUsers(page = 1) {
         const from = (current_page - 1) * per_page + 1;
         const to = Math.min(current_page * per_page, total);
 
+        usersById = {};
+        json.data.forEach((u) => (usersById[u.id] = u));
+
         tbody.innerHTML = json.data
             .map((user, index) => {
                 const roleBadges = user.roles.length
                     ? user.roles
-                          .map((r) => `<span class="edit-btn">${r.name}</span>`)
+                          .map(
+                              (r) =>
+                                  `<span class="edit-btn">${escapeHtml(r.name)}</span>`,
+                          )
                           .join("")
                     : `<span class="adm-pill-muted">No roles</span>`;
 
-                const permsMap = {};
-                user.roles.forEach((r) =>
-                    (r.permissions || []).forEach(
-                        (p) => (permsMap[p.id] = p.name),
-                    ),
-                );
-                const permBadges = Object.values(permsMap).length
-                    ? Object.values(permsMap)
-                          .map((n) => `<span class="green-btn">${n}</span>`)
-                          .join("")
-                    : `<span class="adm-pill-muted">None</span>`;
+                const permBadges = renderPermissionsCell(user);
 
-                const roleIds = user.roles.map((r) => r.id);
+                const department = user.department
+                    ? escapeHtml(user.department)
+                    : `<span class="adm-pill-muted">—</span>`;
+                const areas = user.areas_of_research_expertise
+                    ? escapeHtml(user.areas_of_research_expertise)
+                    : `<span class="adm-pill-muted">—</span>`;
 
                 return `
                     <tr>
                         <td>${(currentPage - 1) * currentPerPage + index + 1}</td>
-                        <td>${user.name}</td>
-                        <td>${user.email}</td>
-                        <td >${roleBadges}</td>
-                        <td style="text-wrap-mode: wrap;">${permBadges}</td>
+                        <td>${escapeHtml(user.name)}</td>
+                        <td>${escapeHtml(user.email)}</td>
+                        <td>${department}</td>
+                        <td style="text-wrap-mode: wrap;">${areas}</td>
+                        <td>${roleBadges}</td>
+                        <td class="perm-cell">${permBadges}</td>
                         <td>
                             <div class="d-flex">
-                                <button class="edit-btn" onclick="openEditModal(${user.id}, '${user.name.replace(/'/g, "\\'")}', [${roleIds}])">Edit</button>
-                                <button class="delete-btn" onclick="openDeleteModal(${user.id}, '${user.name.replace(/'/g, "\\'")}')">Delete</button>
+                                <button class="edit-btn" onclick="openEditModal(${user.id})">Edit</button>
+                                <button class="delete-btn" data-name="${escapeHtml(user.name)}"
+                                    onclick="openDeleteModal(${user.id}, this.dataset.name)">Delete</button>
                             </div>
                         </td>
                     </tr>
@@ -273,7 +383,7 @@ async function loadUsers(page = 1) {
         renderPagination(current_page, last_page);
     } catch (err) {
         console.error(err);
-        tbody.innerHTML = `<tr><td colspan="6" class="text-center text-danger py-4">Failed to load users.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="8" class="text-center text-danger py-4">Failed to load users.</td></tr>`;
         showToast("Failed to load users.", "danger");
     }
 }
@@ -332,23 +442,40 @@ document.getElementById("perPageSelect").addEventListener("change", (e) => {
     loadUsers(1);
 });
 
+// ─── CREATE ────────────────────────────────────────────────────────
+const CREATE_FIELD_IDS = [
+    "createName",
+    "createEmail",
+    "createPassword",
+    "createDepartment",
+    "createAreasOfExpertise",
+];
+
 document
     .getElementById("openCreateModalBtn")
     .addEventListener("click", async () => {
         await fetchMeta();
-        clearAllErrors("createName", "createEmail", "createPassword");
-        [
-            "createName",
-            "createEmail",
-            "createPassword",
-            "createPasswordConfirm",
-        ].forEach((id) => (document.getElementById(id).value = ""));
+        clearAllErrors(...CREATE_FIELD_IDS);
+        [...CREATE_FIELD_IDS, "createPasswordConfirm"].forEach(
+            (id) => (document.getElementById(id).value = ""),
+        );
         renderRoleCheckboxes("createRolesBox", []);
         new bootstrap.Modal(document.getElementById("createUserModal")).show();
     });
 
 document.getElementById("createUserBtn").addEventListener("click", async () => {
-    clearAllErrors("createName", "createEmail", "createPassword");
+    clearAllErrors(...CREATE_FIELD_IDS);
+
+    // Client-side check: department + expertise are mandatory for Reviewer
+    if (
+        !validateReviewerFields(
+            "createRolesBox",
+            "createDepartment",
+            "createAreasOfExpertise",
+        )
+    ) {
+        return;
+    }
 
     const btn = document.getElementById("createUserBtn");
     const btnText = document.getElementById("createBtnText");
@@ -371,6 +498,12 @@ document.getElementById("createUserBtn").addEventListener("click", async () => {
                 password_confirmation: document.getElementById(
                     "createPasswordConfirm",
                 ).value,
+                department: document
+                    .getElementById("createDepartment")
+                    .value.trim(),
+                areas_of_research_expertise: document
+                    .getElementById("createAreasOfExpertise")
+                    .value.trim(),
                 roles: getChecked("createRolesBox"),
             }),
         });
@@ -382,6 +515,8 @@ document.getElementById("createUserBtn").addEventListener("click", async () => {
                     name: "createName",
                     email: "createEmail",
                     password: "createPassword",
+                    department: "createDepartment",
+                    areas_of_research_expertise: "createAreasOfExpertise",
                 };
                 Object.entries(json.errors).forEach(([field, msgs]) => {
                     if (map[field]) setFieldError(map[field], msgs[0]);
@@ -407,16 +542,47 @@ document.getElementById("createUserBtn").addEventListener("click", async () => {
     }
 });
 
-async function openEditModal(id, name, roleIds) {
+// ─── EDIT ──────────────────────────────────────────────────────────
+const EDIT_FIELD_IDS = ["editDepartment", "editAreasOfExpertise"];
+
+async function openEditModal(id) {
+    const user = usersById[id];
+    if (!user) {
+        showToast("User not found. Please refresh the page.", "danger");
+        return;
+    }
+
     await fetchMeta();
-    document.getElementById("editUserId").value = id;
-    document.getElementById("editUserName").textContent = name;
+    clearAllErrors(...EDIT_FIELD_IDS);
+
+    document.getElementById("editUserId").value = user.id;
+    document.getElementById("editUserName").textContent = user.name;
+    document.getElementById("editDepartment").value = user.department || "";
+    document.getElementById("editAreasOfExpertise").value =
+        user.areas_of_research_expertise || "";
     document.getElementById("rolePermsPreviewWrap").style.display = "none";
-    renderRoleCheckboxes("editRolesBox", roleIds);
+
+    renderRoleCheckboxes(
+        "editRolesBox",
+        user.roles.map((r) => r.id),
+    );
     new bootstrap.Modal(document.getElementById("editUserModal")).show();
 }
 
 document.getElementById("editUserBtn").addEventListener("click", async () => {
+    clearAllErrors(...EDIT_FIELD_IDS);
+
+    // Client-side check: department + expertise are mandatory for Reviewer
+    if (
+        !validateReviewerFields(
+            "editRolesBox",
+            "editDepartment",
+            "editAreasOfExpertise",
+        )
+    ) {
+        return;
+    }
+
     const id = document.getElementById("editUserId").value;
     const btn = document.getElementById("editUserBtn");
     const btnText = document.getElementById("editBtnText");
@@ -433,13 +599,34 @@ document.getElementById("editUserBtn").addEventListener("click", async () => {
                 "Content-Type": "application/json",
             },
             body: JSON.stringify({
+                department: document
+                    .getElementById("editDepartment")
+                    .value.trim(),
+                areas_of_research_expertise: document
+                    .getElementById("editAreasOfExpertise")
+                    .value.trim(),
                 roles: getChecked("editRolesBox"),
             }),
         });
         const json = await res.json();
 
         if (!json.status) {
-            showToast(json.message, "danger");
+            if (json.errors) {
+                const map = {
+                    department: "editDepartment",
+                    areas_of_research_expertise: "editAreasOfExpertise",
+                };
+                let shown = false;
+                Object.entries(json.errors).forEach(([field, msgs]) => {
+                    if (map[field]) {
+                        setFieldError(map[field], msgs[0]);
+                        shown = true;
+                    }
+                });
+                if (!shown) showToast(json.message, "danger");
+            } else {
+                showToast(json.message, "danger");
+            }
             return;
         }
 
@@ -458,6 +645,7 @@ document.getElementById("editUserBtn").addEventListener("click", async () => {
     }
 });
 
+// ─── DELETE ────────────────────────────────────────────────────────
 function openDeleteModal(id, name) {
     document.getElementById("deleteUserId").value = id;
     document.getElementById("deleteUserName").textContent = name;

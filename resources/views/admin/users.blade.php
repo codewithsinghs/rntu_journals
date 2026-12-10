@@ -24,6 +24,8 @@
                                 <th>#</th>
                                 <th>Name</th>
                                 <th>Email</th>
+                                <th>Department</th>
+                                <th>Areas of Research Expertise</th>
                                 <th>Roles</th>
                                 <th>Permissions (via roles)</th>
                                 <th>Actions</th>
@@ -31,7 +33,7 @@
                         </thead>
                         <tbody id="usersTableBody">
                             <tr>
-                                <td colspan="6" class="text-center text-muted py-4">Loading…</td>
+                                <td colspan="8" class="text-center text-muted py-4">Loading…</td>
                             </tr>
                         </tbody>
                     </table>
@@ -54,8 +56,6 @@
                         <ul class="pagination pagination-sm mb-0" id="paginationLinks"></ul>
                     </nav>
                 </div>
-
-
 
             </div>
         </div>
@@ -107,6 +107,25 @@
                             <input type="password" id="createPasswordConfirm" class="content_show">
                         </span>
 
+                        <!-- Department (required only for Reviewer) -->
+                        <span class="input-set">
+                            <label>Department
+                                <span class="text-danger reviewer-required d-none">*</span>
+                            </label>
+                            <input type="text" id="createDepartment" class="content_show" placeholder="Department">
+                            <div class="invalid-feedback" id="createDepartmentError"></div>
+                        </span>
+
+                        <!-- Areas of Research Expertise (required only for Reviewer) -->
+                        <span class="input-set">
+                            <label>Areas of Research Expertise
+                                <span class="text-danger reviewer-required d-none">*</span>
+                            </label>
+                            <input type="text" id="createAreasOfExpertise" class="content_show"
+                                placeholder="e.g. Machine Learning, Bioinformatics">
+                            <div class="invalid-feedback" id="createAreasOfExpertiseError"></div>
+                        </span>
+
                     </div>
 
                     <!-- Role -->
@@ -116,6 +135,8 @@
                         <div id="createRolesBox" class="row border rounded p-2 g-2 bg-white">
                             <div class="col-12 text-center text-muted py-2">Loading...</div>
                         </div>
+                        <small class="text-muted">Department and Areas of Research Expertise are mandatory when the
+                            Reviewer role is selected.</small>
                     </div>
 
                     <!-- Btn -->
@@ -151,7 +172,28 @@
 
                     <input type="hidden" id="editUserId" value="">
 
-                    <div class="middle"></div>
+                    <div class="middle-3 middle">
+
+                        <!-- Department (required only for Reviewer) -->
+                        <span class="input-set">
+                            <label>Department
+                                <span class="text-danger reviewer-required d-none">*</span>
+                            </label>
+                            <input type="text" id="editDepartment" class="content_show" placeholder="Department">
+                            <div class="invalid-feedback" id="editDepartmentError"></div>
+                        </span>
+
+                        <!-- Areas of Research Expertise (required only for Reviewer) -->
+                        <span class="input-set">
+                            <label>Areas of Research Expertise
+                                <span class="text-danger reviewer-required d-none">*</span>
+                            </label>
+                            <input type="text" id="editAreasOfExpertise" class="content_show"
+                                placeholder="e.g. Machine Learning, Bioinformatics">
+                            <div class="invalid-feedback" id="editAreasOfExpertiseError"></div>
+                        </span>
+
+                    </div>
 
                     <div class="">
                         <label>Assign Roles</label>
@@ -174,6 +216,35 @@
                             <span id="editBtnSpinner" class="spinner-border spinner-border-sm d-none me-1"></span>
                             <span id="editBtnText">Save Changes</span>
                         </button>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </div>
+
+    <!-- PERMISSIONS MODAL (shows all permissions of one user) -->
+    <div class="modal fade" id="permissionsModal" tabindex="-1" aria-hidden="true"
+        aria-labelledby="permissionsModalLabel">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content">
+
+                <div class="modal-header">
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+
+                <div class="modal-body">
+                    <div class="perm-modal-head">
+                        <div class="perm-modal-title" id="permissionsModalLabel">
+                            Permissions — <span id="permModalUserName"></span>
+                        </div>
+                        <span class="perm-modal-count"><span id="permModalCount">0</span> total</span>
+                    </div>
+
+                    <div id="permModalList" class="perm-modal-list"></div>
+
+                    <div class="bottom-btn">
+                        <button type="button" class="red" data-bs-dismiss="modal" aria-label="Close">Close</button>
                     </div>
                 </div>
 
