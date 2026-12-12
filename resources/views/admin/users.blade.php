@@ -1,6 +1,59 @@
 @extends('layouts.admin')
 
 @section('content')
+    <style>
+        /* Chips shown in the table cells */
+        .list-tags {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px;
+        }
+
+        .list-tag {
+            display: inline-block;
+            padding: 2px 8px;
+            font-size: 0.75rem;
+            line-height: 1.4;
+            border-radius: 12px;
+            background: #eef2f7;
+            color: #334155;
+            white-space: normal;
+        }
+
+        /* Chips shown inside the Areas of Research Expertise field */
+        .tag-chips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px;
+            margin-bottom: 4px;
+        }
+
+        .tag-chips:empty {
+            display: none;
+        }
+
+        .area-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 2px 8px;
+            font-size: 0.8rem;
+            border-radius: 12px;
+            background: #e0ecff;
+            color: #1e3a8a;
+        }
+
+        .area-chip-remove {
+            border: 0;
+            background: none;
+            padding: 0;
+            line-height: 1;
+            font-size: 1rem;
+            color: inherit;
+            cursor: pointer;
+        }
+    </style>
+
     <!-- List -->
     <section class="inner_p">
         <div class="content_top_wrapper">
@@ -24,7 +77,7 @@
                                 <th>#</th>
                                 <th>Name</th>
                                 <th>Email</th>
-                                <th>Department</th>
+                                <th>Departments</th>
                                 <th>Areas of Research Expertise</th>
                                 <th>Roles</th>
                                 <th>Permissions (via roles)</th>
@@ -74,7 +127,7 @@
                 <div class="modal-body">
 
                     <div class="top">
-                        <div class="pop-title">Create New User</div>
+                        <div class="pop-title" id="createUserModallabel">Create New User</div>
                     </div>
 
 
@@ -107,23 +160,37 @@
                             <input type="password" id="createPasswordConfirm" class="content_show">
                         </span>
 
-                        <!-- Department (required only for Reviewer) -->
+                        <!-- Departments (multi-select, required only for Reviewer) -->
                         <span class="input-set">
-                            <label>Department
+                            <label>Departments
                                 <span class="text-danger reviewer-required d-none">*</span>
                             </label>
-                            <input type="text" id="createDepartment" class="content_show" placeholder="Department">
+                            <div class="dropdown">
+                                <button type="button" class="content_show text-start w-100 dropdown-toggle"
+                                    id="createDepartmentBtn" data-bs-toggle="dropdown" data-bs-auto-close="outside"
+                                    aria-expanded="false">
+                                    <span id="createDepartmentLabel"
+                                        style="display:inline-block;max-width:90%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;">Select
+                                        departments</span>
+                                </button>
+                                <div class="dropdown-menu w-100 p-2" id="createDepartmentList"
+                                    style="max-height:220px;overflow-y:auto;"></div>
+                            </div>
+                            <!-- display / error anchor only; the array is kept in JS -->
+                            <input type="hidden" id="createDepartment">
                             <div class="invalid-feedback" id="createDepartmentError"></div>
                         </span>
 
-                        <!-- Areas of Research Expertise (required only for Reviewer) -->
+                        <!-- Areas of Research Expertise (multi-value, required only for Reviewer) -->
                         <span class="input-set">
                             <label>Areas of Research Expertise
                                 <span class="text-danger reviewer-required d-none">*</span>
                             </label>
+                            <div id="createAreasChips" class="tag-chips"></div>
                             <input type="text" id="createAreasOfExpertise" class="content_show"
-                                placeholder="e.g. Machine Learning, Bioinformatics">
+                                placeholder="Type an area and press Enter or comma" autocomplete="off">
                             <div class="invalid-feedback" id="createAreasOfExpertiseError"></div>
+                            <small class="text-muted">Add as many as needed, e.g. Machine Learning, Bioinformatics</small>
                         </span>
 
                     </div>
@@ -135,7 +202,7 @@
                         <div id="createRolesBox" class="row border rounded p-2 g-2 bg-white">
                             <div class="col-12 text-center text-muted py-2">Loading...</div>
                         </div>
-                        <small class="text-muted">Department and Areas of Research Expertise are mandatory when the
+                        <small class="text-muted">Departments and Areas of Research Expertise are mandatory when the
                             Reviewer role is selected.</small>
                     </div>
 
@@ -167,30 +234,44 @@
                 <div class="modal-body">
 
                     <div class="top">
-                        <div class="pop-title">Edit Roles — <span id="editUserName"></span></div>
+                        <div class="pop-title" id="editUserModallabel">Edit User — <span id="editUserName"></span></div>
                     </div>
 
                     <input type="hidden" id="editUserId" value="">
 
                     <div class="middle-3 middle">
 
-                        <!-- Department (required only for Reviewer) -->
+                        <!-- Departments (multi-select, required only for Reviewer) -->
                         <span class="input-set">
-                            <label>Department
+                            <label>Departments
                                 <span class="text-danger reviewer-required d-none">*</span>
                             </label>
-                            <input type="text" id="editDepartment" class="content_show" placeholder="Department">
+                            <div class="dropdown">
+                                <button type="button" class="content_show text-start w-100 dropdown-toggle"
+                                    id="editDepartmentBtn" data-bs-toggle="dropdown" data-bs-auto-close="outside"
+                                    aria-expanded="false">
+                                    <span id="editDepartmentLabel"
+                                        style="display:inline-block;max-width:90%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;">Select
+                                        departments</span>
+                                </button>
+                                <div class="dropdown-menu w-100 p-2" id="editDepartmentList"
+                                    style="max-height:220px;overflow-y:auto;"></div>
+                            </div>
+                            <!-- display / error anchor only; the array is kept in JS -->
+                            <input type="hidden" id="editDepartment">
                             <div class="invalid-feedback" id="editDepartmentError"></div>
                         </span>
 
-                        <!-- Areas of Research Expertise (required only for Reviewer) -->
+                        <!-- Areas of Research Expertise (multi-value, required only for Reviewer) -->
                         <span class="input-set">
                             <label>Areas of Research Expertise
                                 <span class="text-danger reviewer-required d-none">*</span>
                             </label>
+                            <div id="editAreasChips" class="tag-chips"></div>
                             <input type="text" id="editAreasOfExpertise" class="content_show"
-                                placeholder="e.g. Machine Learning, Bioinformatics">
+                                placeholder="Type an area and press Enter or comma" autocomplete="off">
                             <div class="invalid-feedback" id="editAreasOfExpertiseError"></div>
+                            <small class="text-muted">Add as many as needed, e.g. Machine Learning, Bioinformatics</small>
                         </span>
 
                     </div>
@@ -212,7 +293,7 @@
                     <div class="bottom-btn">
                         <button type="button" class="red" data-bs-dismiss="modal" aria-label="Close"> Cancel
                         </button>
-                        <button type="submit" class="blue" id="editUserBtn">
+                        <button type="button" class="blue" id="editUserBtn">
                             <span id="editBtnSpinner" class="spinner-border spinner-border-sm d-none me-1"></span>
                             <span id="editBtnText">Save Changes</span>
                         </button>
@@ -303,5 +384,5 @@
 @endsection
 
 @section('scripts')
-    <script src="{{ asset('assets/js/admin/users.js') }}"></script>
+    <script src="{{ asset('assets/js/admin/users.js') }}"></script> 
 @endsection

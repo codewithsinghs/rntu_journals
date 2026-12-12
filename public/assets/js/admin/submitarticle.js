@@ -1,5 +1,6 @@
 document.addEventListener("DOMContentLoaded", function () {
     const API_BASE = "/api/admin/submit-articles";
+    const DEPARTMENTS_API = "/api/admin/users/departments"; // same source as Users page
     const TOKEN = localStorage.getItem("jwt_token") || "";
     const authHeaders = () => ({
         Accept: "application/json",
@@ -20,6 +21,8 @@ document.addEventListener("DOMContentLoaded", function () {
     let currentWaiverId = null;
     let searchTimer = null;
     let reviewersById = {}; // reviewers loaded in the Forward modal
+    let allReviewers = []; // full reviewer list (before department filter)
+    let allDepartments = []; // department list from the API (same as Users page)
 
     let canViewReviewDates = false;
 
@@ -87,6 +90,23 @@ document.addEventListener("DOMContentLoaded", function () {
                   month: "short",
                   year: "numeric",
               });
+    };
+
+    // Accepts an array, JSON string, comma separated string or null
+    // and always returns a clean array of unique, non-empty strings.
+    const toArray = (value) => {
+        let list = [];
+        if (Array.isArray(value)) {
+            list = value;
+        } else if (typeof value === "string" && value.trim()) {
+            try {
+                const parsed = JSON.parse(value);
+                list = Array.isArray(parsed) ? parsed : [value];
+            } catch (e) {
+                list = value.split(",");
+            }
+        }
+        return [...new Set(list.map((s) => String(s).trim()).filter(Boolean))];
     };
 
     const STAGE_LABELS = {
@@ -690,6 +710,22 @@ document.addEventListener("DOMContentLoaded", function () {
 
     /* ── Forward to Reviewer ────────────────────────────────────── */
 
+    // Load departments from the API (same source as the Users page)
+    async function fetchDepartments() {
+        if (allDepartments.length) return;
+        try {
+            const res = await fetch(DEPARTMENTS_API, {
+                headers: authHeaders(),
+            });
+            const json = await res.json();
+            if (json.status && Array.isArray(json.departments)) {
+                allDepartments = json.departments;
+            }
+        } catch (e) {
+            console.error("Failed to fetch departments", e);
+        }
+    }
+
     // Shows the selected reviewer's department + areas of research expertise
     function renderReviewerInfo() {
         const box = document.getElementById("saForwardReviewerInfo");
@@ -702,50 +738,97 @@ document.addEventListener("DOMContentLoaded", function () {
             return;
         }
 
+        const depts = toArray(reviewer.department).join(", ");
+        const areas = toArray(reviewer.areas_of_research_expertise).join(", ");
+
         box.innerHTML = `
-            <div><strong>Department:</strong> ${esc(reviewer.department) || "—"}</div>
-            <div><strong>Areas of Research Expertise:</strong> ${esc(reviewer.areas_of_research_expertise) || "—"}</div>`;
+            <div><strong>Department:</strong> ${esc(depts) || "—"}</div>
+            <div><strong>Areas of Research Expertise:</strong> ${esc(areas) || "—"}</div>`;
         box.classList.remove("d-none");
+    }
+
+    // Fill the Department dropdown from the API list
+    function populateDepartments() {
+        const deptSelect = document.getElementById("saForwardDepartment");
+
+        // also keep any reviewer department that is missing from the API list
+        const options = [...allDepartments];
+        allReviewers.forEach((u) =>
+            toArray(u.department).forEach((d) => {
+                if (!options.includes(d)) options.push(d);
+            }),
+        );
+
+        deptSelect.innerHTML =
+            '<option value="">All Departments</option>' +
+            options
+                .map((d) => `<option value="${esc(d)}">${esc(d)}</option>`)
+                .join("");
+        deptSelect.value = "";
+    }
+
+    // Rebuild the reviewer dropdown based on the selected department
+    function populateReviewers() {
+        const dept = document.getElementById("saForwardDepartment").value;
+        const select = document.getElementById("saForwardReviewer");
+
+        const list = dept
+            ? allReviewers.filter((u) => toArray(u.department).includes(dept))
+            : allReviewers;
+
+        select.innerHTML = list.length
+            ? list
+                  .map(
+                      (u) =>
+                          `<option value="${esc(u.id)}">${esc(u.name)} (${esc(u.email)})</option>`,
+                  )
+                  .join("")
+            : '<option value="">No reviewers found</option>';
+
+        renderReviewerInfo();
     }
 
     document
         .getElementById("saForwardReviewer")
         .addEventListener("change", renderReviewerInfo);
 
+    document
+        .getElementById("saForwardDepartment")
+        .addEventListener("change", populateReviewers);
+
     async function openForward(id) {
         currentForwardId = id;
         reviewersById = {};
+        allReviewers = [];
         document.getElementById("saForwardRemarks").value = "";
         document
             .getElementById("saForwardReviewerInfo")
             .classList.add("d-none");
+
+        const deptSelect = document.getElementById("saForwardDepartment");
+        deptSelect.innerHTML = '<option value="">All Departments</option>';
+        deptSelect.value = "";
+
         const select = document.getElementById("saForwardReviewer");
         select.innerHTML = '<option value="">Loading…</option>';
         saForwardModal.show();
 
         try {
-            const res = await fetch("/api/admin/reviewers", {
-                headers: authHeaders(),
-            });
+            // load departments + reviewers together
+            const [, res] = await Promise.all([
+                fetchDepartments(),
+                fetch("/api/admin/reviewers", { headers: authHeaders() }),
+            ]);
             const json = await res.json();
             const currentUserId = window.APP_CONFIG?.CURRENT_USER_ID;
-            const list = (json.data || []).filter(
+
+            allReviewers = (json.data || []).filter(
                 (u) => String(u.id) !== String(currentUserId),
             );
+            allReviewers.forEach((u) => (reviewersById[String(u.id)] = u));
 
-            list.forEach((u) => (reviewersById[String(u.id)] = u));
-
-            select.innerHTML = list.length
-                ? list
-                      .map(
-                          (u) =>
-                              `<option value="${esc(u.id)}">${esc(u.name)} (${esc(u.email)})${u.department ? " — " + esc(u.department) : ""}</option>`,
-                      )
-                      .join("")
-                : '<option value="">No reviewers found</option>';
-
-            // show details for the pre-selected first reviewer
-            renderReviewerInfo();
+            populateDepartments();
+            populateReviewers(); // "All Departments" selected by default
         } catch (e) {
             select.innerHTML =
                 '<option value="">Failed to load reviewers</option>';

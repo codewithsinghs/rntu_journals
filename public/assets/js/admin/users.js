@@ -1,14 +1,20 @@
 const API_BASE = "/api/admin/users";
 const META_API = "/api/admin/users/meta";
 const ME_API = "/api/admin/users/me";
+const DEPARTMENTS_API = "/api/admin/users/departments";
 
 let currentPage = 1;
 let currentSearch = "";
 let currentPerPage = 10;
 let searchTimer = null;
 let allRoles = [];
+let allDepartments = [];
 let currentUserRoles = [];
 let usersById = {}; // cache of the users on the current page (used by the edit + permissions modals)
+
+// Selected values for the two multi-value fields, per modal ("create" / "edit")
+const selectedDepartments = { create: [], edit: [] };
+const selectedAreas = { create: [], edit: [] };
 
 const ROLE_ASSIGN_RESTRICTIONS = {
     "super-admin": [],
@@ -119,6 +125,36 @@ function getChecked(containerId) {
     ].map((cb) => parseInt(cb.value));
 }
 
+// ─── Array helpers ─────────────────────────────────────────────────
+// Accepts an array, a JSON string, a comma separated string or null
+// and always returns a clean array of unique, non-empty strings.
+function toArray(value) {
+    let list = [];
+
+    if (Array.isArray(value)) {
+        list = value;
+    } else if (typeof value === "string" && value.trim()) {
+        try {
+            const parsed = JSON.parse(value);
+            list = Array.isArray(parsed) ? parsed : [value];
+        } catch (e) {
+            list = value.split(",");
+        }
+    }
+
+    return [...new Set(list.map((s) => String(s).trim()).filter(Boolean))];
+}
+
+// Renders an array as small chips for the table cell
+function renderTagList(value) {
+    const list = toArray(value);
+    if (!list.length) return `<span class="adm-pill-muted">—</span>`;
+
+    return `<div class="list-tags">${list
+        .map((item) => `<span class="list-tag">${escapeHtml(item)}</span>`)
+        .join("")}</div>`;
+}
+
 // ─── Reviewer rule: department + expertise are mandatory ───────────
 function isReviewerSelected(containerId) {
     return [
@@ -135,23 +171,173 @@ function toggleReviewerRequired(containerId, modalId) {
         .forEach((el) => el.classList.toggle("d-none", !show));
 }
 
-function validateReviewerFields(containerId, deptId, areasId) {
+// prefix = "create" or "edit"
+function validateReviewerFields(containerId, prefix) {
     if (!isReviewerSelected(containerId)) return true;
 
     let valid = true;
-    if (!document.getElementById(deptId).value.trim()) {
-        setFieldError(deptId, "Department is required for the Reviewer role.");
+    if (!selectedDepartments[prefix].length) {
+        setFieldError(
+            `${prefix}Department`,
+            "At least one department is required for the Reviewer role.",
+        );
         valid = false;
     }
-    if (!document.getElementById(areasId).value.trim()) {
+    if (!selectedAreas[prefix].length) {
         setFieldError(
-            areasId,
-            "Areas of research expertise is required for the Reviewer role.",
+            `${prefix}AreasOfExpertise`,
+            "At least one area of research expertise is required for the Reviewer role.",
         );
         valid = false;
     }
     return valid;
 }
+
+// ─── Departments (multi-select dropdown) ───────────────────────────
+async function fetchDepartments() {
+    if (allDepartments.length) return;
+    try {
+        const res = await authFetch(DEPARTMENTS_API);
+        const json = await res.json();
+        if (json.status && Array.isArray(json.departments)) {
+            allDepartments = json.departments;
+        } else {
+            showToast("Failed to load departments.", "danger");
+        }
+    } catch (err) {
+        console.error("Failed to fetch departments", err);
+        showToast("Failed to load departments.", "danger");
+    }
+}
+
+// prefix = "create" or "edit"
+function renderDepartmentDropdown(prefix, selected = []) {
+    const list = document.getElementById(`${prefix}DepartmentList`);
+    const hidden = document.getElementById(`${prefix}Department`);
+    const label = document.getElementById(`${prefix}DepartmentLabel`);
+
+    selected = toArray(selected);
+
+    // keep old values that are not in the API list, so nothing is lost
+    const options = [...allDepartments];
+    selected.forEach((s) => {
+        if (!options.includes(s)) options.push(s);
+    });
+
+    if (!options.length) {
+        list.innerHTML = `<div class="text-muted text-center py-2">No departments available.</div>`;
+    } else {
+        list.innerHTML = options
+            .map(
+                (name) => `
+                <label style="display:flex;align-items:center;gap:10px;padding:6px 8px;margin:0;width:100%;cursor:pointer;font-weight:400;">
+                    <input class="dept-checkbox" type="checkbox"
+                        value="${escapeHtml(name)}"
+                        ${selected.includes(name) ? "checked" : ""}
+                        style="width:16px;height:16px;min-width:16px;flex:0 0 16px;padding:0;margin:0;border:initial;background:none;box-shadow:none;appearance:auto;-webkit-appearance:checkbox;cursor:pointer;">
+                    <span style="flex:1;text-align:left;">${escapeHtml(name)}</span>
+                </label>`,
+            )
+            .join("");
+    }
+
+    const sync = () => {
+        const chosen = [
+            ...list.querySelectorAll(".dept-checkbox:checked"),
+        ].map((cb) => cb.value);
+
+        selectedDepartments[prefix] = chosen; // array sent to the API
+        hidden.value = chosen.join(", "); // display / error anchor only
+        label.textContent = chosen.length
+            ? chosen.join(", ")
+            : "Select departments";
+    };
+
+    list.querySelectorAll(".dept-checkbox").forEach((cb) =>
+        cb.addEventListener("change", sync),
+    );
+    sync();
+}
+
+// ─── Areas of research expertise (tag input) ───────────────────────
+function renderAreaChips(prefix) {
+    const box = document.getElementById(`${prefix}AreasChips`);
+
+    box.innerHTML = selectedAreas[prefix]
+        .map(
+            (item, i) => `
+            <span class="area-chip">
+                ${escapeHtml(item)}
+                <button type="button" class="area-chip-remove" data-index="${i}"
+                    aria-label="Remove ${escapeHtml(item)}">&times;</button>
+            </span>`,
+        )
+        .join("");
+}
+
+function addAreas(prefix, raw) {
+    const input = document.getElementById(`${prefix}AreasOfExpertise`);
+
+    // allow pasting "A, B, C" in one go
+    const items = String(raw)
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+    items.forEach((item) => {
+        const exists = selectedAreas[prefix].some(
+            (s) => s.toLowerCase() === item.toLowerCase(),
+        );
+        if (!exists) selectedAreas[prefix].push(item);
+    });
+
+    input.value = "";
+    if (items.length) clearAllErrors(`${prefix}AreasOfExpertise`);
+    renderAreaChips(prefix);
+}
+
+function setAreas(prefix, values) {
+    selectedAreas[prefix] = toArray(values);
+    document.getElementById(`${prefix}AreasOfExpertise`).value = "";
+    renderAreaChips(prefix);
+}
+
+// Any text still typed in the box (no Enter pressed) is added as a tag
+function flushAreaInput(prefix) {
+    const input = document.getElementById(`${prefix}AreasOfExpertise`);
+    if (input.value.trim()) addAreas(prefix, input.value);
+}
+
+function initAreaInput(prefix) {
+    const input = document.getElementById(`${prefix}AreasOfExpertise`);
+    const chips = document.getElementById(`${prefix}AreasChips`);
+
+    input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === ",") {
+            e.preventDefault();
+            addAreas(prefix, input.value);
+        } else if (
+            e.key === "Backspace" &&
+            !input.value &&
+            selectedAreas[prefix].length
+        ) {
+            selectedAreas[prefix].pop();
+            renderAreaChips(prefix);
+        }
+    });
+
+    input.addEventListener("blur", () => flushAreaInput(prefix));
+
+    chips.addEventListener("click", (e) => {
+        const btn = e.target.closest(".area-chip-remove");
+        if (!btn) return;
+        selectedAreas[prefix].splice(parseInt(btn.dataset.index), 1);
+        renderAreaChips(prefix);
+    });
+}
+
+initAreaInput("create");
+initAreaInput("edit");
 
 async function fetchMeta() {
     const tasks = [];
@@ -183,6 +369,8 @@ async function fetchMeta() {
                 ),
         );
     }
+
+    tasks.push(fetchDepartments());
 
     await Promise.all(tasks);
 }
@@ -350,19 +538,15 @@ async function loadUsers(page = 1) {
 
                 const permBadges = renderPermissionsCell(user);
 
-                const department = user.department
-                    ? escapeHtml(user.department)
-                    : `<span class="adm-pill-muted">—</span>`;
-                const areas = user.areas_of_research_expertise
-                    ? escapeHtml(user.areas_of_research_expertise)
-                    : `<span class="adm-pill-muted">—</span>`;
+                const department = renderTagList(user.department);
+                const areas = renderTagList(user.areas_of_research_expertise);
 
                 return `
                     <tr>
                         <td>${(currentPage - 1) * currentPerPage + index + 1}</td>
                         <td>${escapeHtml(user.name)}</td>
                         <td>${escapeHtml(user.email)}</td>
-                        <td>${department}</td>
+                        <td style="text-wrap-mode: wrap;">${department}</td>
                         <td style="text-wrap-mode: wrap;">${areas}</td>
                         <td>${roleBadges}</td>
                         <td class="perm-cell">${permBadges}</td>
@@ -442,6 +626,19 @@ document.getElementById("perPageSelect").addEventListener("change", (e) => {
     loadUsers(1);
 });
 
+// Maps API error keys (e.g. "department" or "department.0") to field ids
+function showFieldErrors(errors, map) {
+    let shown = false;
+    Object.entries(errors).forEach(([field, msgs]) => {
+        const key = field.split(".")[0];
+        if (map[key]) {
+            setFieldError(map[key], msgs[0]);
+            shown = true;
+        }
+    });
+    return shown;
+}
+
 // ─── CREATE ────────────────────────────────────────────────────────
 const CREATE_FIELD_IDS = [
     "createName",
@@ -459,21 +656,20 @@ document
         [...CREATE_FIELD_IDS, "createPasswordConfirm"].forEach(
             (id) => (document.getElementById(id).value = ""),
         );
+        setAreas("create", []);
         renderRoleCheckboxes("createRolesBox", []);
+        renderDepartmentDropdown("create", []);
         new bootstrap.Modal(document.getElementById("createUserModal")).show();
     });
 
 document.getElementById("createUserBtn").addEventListener("click", async () => {
     clearAllErrors(...CREATE_FIELD_IDS);
 
+    // pick up any area still typed in the box
+    flushAreaInput("create");
+
     // Client-side check: department + expertise are mandatory for Reviewer
-    if (
-        !validateReviewerFields(
-            "createRolesBox",
-            "createDepartment",
-            "createAreasOfExpertise",
-        )
-    ) {
+    if (!validateReviewerFields("createRolesBox", "create")) {
         return;
     }
 
@@ -498,12 +694,8 @@ document.getElementById("createUserBtn").addEventListener("click", async () => {
                 password_confirmation: document.getElementById(
                     "createPasswordConfirm",
                 ).value,
-                department: document
-                    .getElementById("createDepartment")
-                    .value.trim(),
-                areas_of_research_expertise: document
-                    .getElementById("createAreasOfExpertise")
-                    .value.trim(),
+                department: selectedDepartments.create,
+                areas_of_research_expertise: selectedAreas.create,
                 roles: getChecked("createRolesBox"),
             }),
         });
@@ -511,16 +703,14 @@ document.getElementById("createUserBtn").addEventListener("click", async () => {
 
         if (!json.status) {
             if (json.errors) {
-                const map = {
+                const shown = showFieldErrors(json.errors, {
                     name: "createName",
                     email: "createEmail",
                     password: "createPassword",
                     department: "createDepartment",
                     areas_of_research_expertise: "createAreasOfExpertise",
-                };
-                Object.entries(json.errors).forEach(([field, msgs]) => {
-                    if (map[field]) setFieldError(map[field], msgs[0]);
                 });
+                if (!shown) showToast(json.message, "danger");
             } else {
                 showToast(json.message, "danger");
             }
@@ -557,29 +747,25 @@ async function openEditModal(id) {
 
     document.getElementById("editUserId").value = user.id;
     document.getElementById("editUserName").textContent = user.name;
-    document.getElementById("editDepartment").value = user.department || "";
-    document.getElementById("editAreasOfExpertise").value =
-        user.areas_of_research_expertise || "";
     document.getElementById("rolePermsPreviewWrap").style.display = "none";
 
+    setAreas("edit", user.areas_of_research_expertise);
     renderRoleCheckboxes(
         "editRolesBox",
         user.roles.map((r) => r.id),
     );
+    renderDepartmentDropdown("edit", user.department);
     new bootstrap.Modal(document.getElementById("editUserModal")).show();
 }
 
 document.getElementById("editUserBtn").addEventListener("click", async () => {
     clearAllErrors(...EDIT_FIELD_IDS);
 
+    // pick up any area still typed in the box
+    flushAreaInput("edit");
+
     // Client-side check: department + expertise are mandatory for Reviewer
-    if (
-        !validateReviewerFields(
-            "editRolesBox",
-            "editDepartment",
-            "editAreasOfExpertise",
-        )
-    ) {
+    if (!validateReviewerFields("editRolesBox", "edit")) {
         return;
     }
 
@@ -599,12 +785,8 @@ document.getElementById("editUserBtn").addEventListener("click", async () => {
                 "Content-Type": "application/json",
             },
             body: JSON.stringify({
-                department: document
-                    .getElementById("editDepartment")
-                    .value.trim(),
-                areas_of_research_expertise: document
-                    .getElementById("editAreasOfExpertise")
-                    .value.trim(),
+                department: selectedDepartments.edit,
+                areas_of_research_expertise: selectedAreas.edit,
                 roles: getChecked("editRolesBox"),
             }),
         });
@@ -612,16 +794,9 @@ document.getElementById("editUserBtn").addEventListener("click", async () => {
 
         if (!json.status) {
             if (json.errors) {
-                const map = {
+                const shown = showFieldErrors(json.errors, {
                     department: "editDepartment",
                     areas_of_research_expertise: "editAreasOfExpertise",
-                };
-                let shown = false;
-                Object.entries(json.errors).forEach(([field, msgs]) => {
-                    if (map[field]) {
-                        setFieldError(map[field], msgs[0]);
-                        shown = true;
-                    }
                 });
                 if (!shown) showToast(json.message, "danger");
             } else {

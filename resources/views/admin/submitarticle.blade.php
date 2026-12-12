@@ -82,15 +82,30 @@
                     <!-- Keep this -->
                     <div class="middle-3 middle"></div>
 
-                    <!-- Forward to -->
-                    <div class="reason">
-                        <label>Forward to</label>
-                        <select class="form-select" id="saForwardReviewer">
-                            <option value="">Loading…</option>
-                        </select>
+                    <!-- Department + Forward to (side by side) -->
+                    <div class="d-flex flex-wrap gap-3">
 
-                        <!-- Selected reviewer details -->
-                        <div id="saForwardReviewerInfo" class="mt-2 p-2 border rounded bg-light d-none"
+                        <!-- Department filter -->
+                        <div class="reason" style="flex:1 1 220px; min-width:0;">
+                            <label>Department</label>
+                            <select class="form-select" id="saForwardDepartment">
+                                <option value="">All Departments</option>
+                            </select>
+                        </div>
+
+                        <!-- Forward to -->
+                        <div class="reason" style="flex:2 1 320px; min-width:0;">
+                            <label>Forward to</label>
+                            <select class="form-select" id="saForwardReviewer">
+                                <option value="">Loading…</option>
+                            </select>
+                        </div>
+
+                    </div>
+
+                    <!-- Selected reviewer details (full width, below both dropdowns) -->
+                    <div class="reason">
+                        <div id="saForwardReviewerInfo" class="p-2 border rounded bg-light d-none"
                             style="font-size:13px;"></div>
                     </div>
 

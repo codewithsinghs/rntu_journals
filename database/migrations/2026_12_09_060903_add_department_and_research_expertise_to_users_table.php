@@ -9,20 +9,23 @@ return new class extends Migration
     /**
      * Run the migrations.
      */
-   public function up(): void
-{
-    Schema::table('users', function (Blueprint $table) {
-        $table->string('department')->nullable()->after('email_verified_at');
-        $table->text('areas_of_research_expertise')->nullable()->after('department');
-    });
-}
+    public function up(): void
+    {
+        Schema::table('users', function (Blueprint $table) {
+            $table->text('department')->nullable()->after('email_verified_at');
+            $table->text('areas_of_research_expertise')->nullable()->after('department');
+        });
+    }
 
+    /**
+     * Reverse the migrations.
+     */
     public function down(): void
     {
         Schema::table('users', function (Blueprint $table) {
             $table->dropColumn([
                 'department',
-                'areas_of_research_expertise'
+                'areas_of_research_expertise',
             ]);
         });
     }

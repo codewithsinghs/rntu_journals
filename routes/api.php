@@ -146,12 +146,13 @@ Route::middleware('jwt')->prefix('admin')->name('admin.')->group(function () {
     Route::delete('/roles/{id}',     [RoleController::class, 'destroy']);
 
     // Users
-    Route::get('/users/meta',    [UserController::class, 'rolesAndPermissions']);
-    Route::get('/users/me',      [UserController::class, 'me']);
-    Route::get('/users',         [UserController::class, 'adminIndex']);
-    Route::post('/users',        [UserController::class, 'store']);
-    Route::put('/users/{id}',    [UserController::class, 'updateRoles']);
-    Route::delete('/users/{id}', [UserController::class, 'destroy']);
+    Route::get('/users/meta',        [UserController::class, 'rolesAndPermissions']);
+    Route::get('/users/departments', [UserController::class, 'departments']);
+    Route::get('/users/me',          [UserController::class, 'me']);
+    Route::get('/users',             [UserController::class, 'adminIndex']);
+    Route::post('/users',            [UserController::class, 'store']);
+    Route::put('/users/{id}',        [UserController::class, 'updateRoles']);
+    Route::delete('/users/{id}',     [UserController::class, 'destroy']);
 
     // Editorial Board
     Route::get('/editorial-board',                  [AdminEditorialBoardController::class, 'adminIndex']);

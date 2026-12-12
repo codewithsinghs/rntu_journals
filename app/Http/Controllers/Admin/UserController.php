@@ -5,7 +5,9 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\Models\Permission;
@@ -17,6 +19,23 @@ class UserController extends Controller
     private function jwtUser()
     {
         return JWTAuth::setToken(request()->cookie('jwt_token'))->authenticate();
+    }
+
+    // ─── Helper: clean a list (trim, drop blanks/duplicates), null if empty ──
+    private function normalizeList($value): ?array
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        $list = collect((array) $value)
+            ->map(fn($v) => trim((string) $v))
+            ->filter(fn($v) => $v !== '')
+            ->unique()
+            ->values()
+            ->all();
+
+        return empty($list) ? null : $list;
     }
 
     // ─── Helper: role names a given set of role-names is NOT allowed to assign ──
@@ -47,7 +66,7 @@ class UserController extends Controller
     }
 
     // ─── Helper: department & expertise are mandatory only for "reviewer" ──
-    private function reviewerFieldErrors(array $roleIds, ?string $department, ?string $areas): array
+    private function reviewerFieldErrors(array $roleIds, ?array $departments, ?array $areas): array
     {
         if (empty($roleIds)) {
             return [];
@@ -63,11 +82,11 @@ class UserController extends Controller
         }
 
         $errors = [];
-        if (blank($department)) {
-            $errors['department'] = ['Department is required for the Reviewer role.'];
+        if (empty($departments)) {
+            $errors['department'] = ['At least one department is required for the Reviewer role.'];
         }
-        if (blank($areas)) {
-            $errors['areas_of_research_expertise'] = ['Areas of research expertise is required for the Reviewer role.'];
+        if (empty($areas)) {
+            $errors['areas_of_research_expertise'] = ['At least one area of research expertise is required for the Reviewer role.'];
         }
 
         return $errors;
@@ -130,8 +149,8 @@ class UserController extends Controller
                     'id'                          => $u->id,
                     'name'                        => $u->name,
                     'email'                       => $u->email,
-                    'department'                  => $u->department,
-                    'areas_of_research_expertise' => $u->areas_of_research_expertise,
+                    'department'                  => $u->department ?? [],                  // array
+                    'areas_of_research_expertise' => $u->areas_of_research_expertise ?? [], // array
                     'roles' => $u->roles->map(fn($r) => [
                         'id'          => $r->id,
                         'name'        => $r->name,
@@ -186,26 +205,100 @@ class UserController extends Controller
         }
     }
 
+    // ─── API: Departments list (live from RNTU API, with fallback) ──
+    public function departments()
+    {
+        // Fallback copy of https://rntu.ac.in/api/v1/departments
+        $fallback = [
+            'Department Of Physical Education',
+            'Department of Civil Engineering',
+            'Department of Commerce',
+            'Department of Computer Science & Engineering',
+            'Department of CS/IT',
+            'Department of Education',
+            'Department of Electrical & Electronics Engineering',
+            'Department of Electronics and Communication Engineering',
+            'Department of Humanities and Liberal Arts',
+            'Department of Law',
+            'Department of Life Science',
+            'Department of Management',
+            'Department of Mechanical Engineering',
+            'Department of Nursing',
+            'Department of Paramedical sciences',
+            'Department of Pharmacy',
+            'Department of Physical Science',
+            'Department of Public Health',
+            'Department of Yoga',
+            'Tagore Institute of Rural Management',
+            'Tagore National School of Drama',
+        ];
+
+        try {
+            $names = Cache::get('rntu_departments');
+
+            if (empty($names)) {
+                $res = Http::timeout(8)
+                    ->acceptJson()
+                    ->withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; JournalApp/1.0)'])
+                    ->withoutVerifying() // avoids SSL errors on local/XAMPP servers
+                    ->get('https://rntu.ac.in/api/v1/departments');
+
+                if (!$res->successful()) {
+                    throw new \RuntimeException('Departments API returned HTTP ' . $res->status());
+                }
+
+                $names = collect($res->json('data', []))
+                    ->pluck('name')
+                    ->filter()
+                    ->sort()
+                    ->values()
+                    ->all();
+
+                if (empty($names)) {
+                    throw new \RuntimeException('Departments API returned an empty list');
+                }
+
+                Cache::put('rntu_departments', $names, 3600);
+            }
+
+            return response()->json([
+                'status'      => true,
+                'source'      => 'api',
+                'departments' => $names,
+            ]);
+
+        } catch (\Throwable $e) {
+            Log::warning('Departments API failed, using fallback list', ['error' => $e->getMessage()]);
+
+            return response()->json([
+                'status'      => true,
+                'source'      => 'fallback',
+                'departments' => $fallback,
+            ]);
+        }
+    }
+
     // ─── API: Store new user ───────────────────────────────────────
     public function store(Request $request)
     {
         try {
             $validated = $request->validate([
-                'name'                        => 'required|string|max:255',
-                'email'                       => 'required|email|unique:users,email',
-                'password'                    => 'required|string|min:8|confirmed',
-                'department'                  => 'nullable|string|max:255',
-                'areas_of_research_expertise' => 'nullable|string|max:2000',
-                'roles'                       => 'nullable|array',
-                'roles.*'                     => 'integer|exists:roles,id',
+                'name'                          => 'required|string|max:255',
+                'email'                         => 'required|email|unique:users,email',
+                'password'                      => 'required|string|min:8|confirmed',
+                'department'                    => 'nullable|array',
+                'department.*'                  => 'nullable|string|max:255',
+                'areas_of_research_expertise'   => 'nullable|array',
+                'areas_of_research_expertise.*' => 'nullable|string|max:255',
+                'roles'                         => 'nullable|array',
+                'roles.*'                       => 'integer|exists:roles,id',
             ]);
 
+            $departments = $this->normalizeList($validated['department'] ?? null);
+            $areas       = $this->normalizeList($validated['areas_of_research_expertise'] ?? null);
+
             // ─── Reviewer needs department + expertise ──────────────
-            $reviewerErrors = $this->reviewerFieldErrors(
-                $validated['roles'] ?? [],
-                $validated['department'] ?? null,
-                $validated['areas_of_research_expertise'] ?? null
-            );
+            $reviewerErrors = $this->reviewerFieldErrors($validated['roles'] ?? [], $departments, $areas);
 
             if (!empty($reviewerErrors)) {
                 return response()->json([
@@ -239,9 +332,9 @@ class UserController extends Controller
             $user = User::create([
                 'name'                        => $validated['name'],
                 'email'                       => $validated['email'],
-                'password'                    => Hash::make($validated['password']),
-                'department'                  => $validated['department'] ?? null,
-                'areas_of_research_expertise' => $validated['areas_of_research_expertise'] ?? null,
+                'password'                    => $validated['password'], // 'hashed' cast handles hashing
+                'department'                  => $departments, // array cast → JSON
+                'areas_of_research_expertise' => $areas,       // array cast → JSON
             ]);
 
             if (!empty($validated['roles'])) {
@@ -266,8 +359,8 @@ class UserController extends Controller
                     'id'                          => $user->id,
                     'name'                        => $user->name,
                     'email'                       => $user->email,
-                    'department'                  => $user->department,
-                    'areas_of_research_expertise' => $user->areas_of_research_expertise,
+                    'department'                  => $user->department ?? [],
+                    'areas_of_research_expertise' => $user->areas_of_research_expertise ?? [],
                 ],
             ], 201);
 
@@ -302,22 +395,25 @@ class UserController extends Controller
             }
 
             $validated = $request->validate([
-                'department'                  => 'nullable|string|max:255',
-                'areas_of_research_expertise' => 'nullable|string|max:2000',
-                'roles'                       => 'nullable|array',
-                'roles.*'                     => 'integer|exists:roles,id',
+                'department'                    => 'nullable|array',
+                'department.*'                  => 'nullable|string|max:255',
+                'areas_of_research_expertise'   => 'nullable|array',
+                'areas_of_research_expertise.*' => 'nullable|string|max:255',
+                'roles'                         => 'nullable|array',
+                'roles.*'                       => 'integer|exists:roles,id',
             ]);
 
             // Fall back to the values already stored if the form didn't send them
-            $department = $request->has('department')
-                ? $validated['department']
-                : $user->department;
+            $departments = $request->has('department')
+                ? $this->normalizeList($validated['department'] ?? null)
+                : $this->normalizeList($user->department);
+
             $areas = $request->has('areas_of_research_expertise')
-                ? $validated['areas_of_research_expertise']
-                : $user->areas_of_research_expertise;
+                ? $this->normalizeList($validated['areas_of_research_expertise'] ?? null)
+                : $this->normalizeList($user->areas_of_research_expertise);
 
             // ─── Reviewer needs department + expertise ──────────────
-            $reviewerErrors = $this->reviewerFieldErrors($validated['roles'] ?? [], $department, $areas);
+            $reviewerErrors = $this->reviewerFieldErrors($validated['roles'] ?? [], $departments, $areas);
 
             if (!empty($reviewerErrors)) {
                 return response()->json([
@@ -354,7 +450,7 @@ class UserController extends Controller
             $user->syncRoles($roleNames);
 
             $user->update([
-                'department'                  => $department,
+                'department'                  => $departments,
                 'areas_of_research_expertise' => $areas,
             ]);
 
